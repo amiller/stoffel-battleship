@@ -1,0 +1,130 @@
+# Battleship v1, idiomatic: same rules, every product issued via batch_mul.
+# Batch 1 = all rule products (113 muls); batch 2 = all poison masks (71 muls).
+# Two multiplication rounds total, per Gabe's idiom.
+
+def main() -> int64:
+  var n = 16
+  var all_in: list[Share] = []
+  var i = 0
+  while i < 49:
+    all_in.append(ClientStore.take_share(0, i))
+    i = i + 1
+  var u: list[Share] = []
+  var w: list[Share] = []
+  var p: list[Share] = []
+  i = 0
+  while i < n:
+    u.append(all_in[i])
+    w.append(all_in[n + i])
+    p.append(all_in[2 * n + i])
+    i = i + 1
+  var o = all_in[3 * n]
+
+  var shot = Share.open(Share.retag(ClientStore.take_share(1, 0), 64))
+  var zero = Share.sub(o, o)
+  var one = Share.from_clear_int(1, 64)
+
+  var xs: list[Share] = []
+  var ys: list[Share] = []
+  i = 0
+  while i < n:
+    xs.append(u[i])
+    ys.append(u[i])
+    xs.append(w[i])
+    ys.append(w[i])
+    xs.append(p[i])
+    ys.append(p[i])
+    i = i + 1
+  xs.append(o)
+  ys.append(o)
+  i = 0
+  while i < n:
+    xs.append(u[i])
+    ys.append(w[i])
+    xs.append(u[i])
+    ys.append(p[i])
+    xs.append(w[i])
+    ys.append(p[i])
+    i = i + 1
+  var row = 0
+  while row < 4:
+    var col = 0
+    while col < 4:
+      var idx = row * 4 + col
+      var sh = zero
+      if col > 0:
+        sh = u[idx - 1]
+      var sv = zero
+      if row > 0:
+        sv = u[idx - 4]
+      xs.append(o)
+      ys.append(Share.sub(sv, sh))
+      col = col + 1
+    row = row + 1
+  var prod = Share.batch_mul(xs, ys)
+
+  var vio: list[Share] = []
+  i = 0
+  while i < n:
+    vio.append(Share.sub(prod[3 * i], u[i]))
+    vio.append(Share.sub(prod[3 * i + 1], w[i]))
+    vio.append(Share.sub(prod[3 * i + 2], p[i]))
+    i = i + 1
+  vio.append(Share.sub(prod[48], o))
+  var su = zero
+  var sw = zero
+  var sp = zero
+  i = 0
+  while i < n:
+    su = Share.add(su, u[i])
+    sw = Share.add(sw, w[i])
+    sp = Share.add(sp, p[i])
+    i = i + 1
+  vio.append(Share.sub(su, one))
+  vio.append(Share.sub(sw, one))
+  vio.append(Share.sub(sp, one))
+  var duw = zero
+  var dup = zero
+  var dwp = zero
+  i = 0
+  while i < n:
+    duw = Share.add(duw, prod[49 + 3 * i])
+    dup = Share.add(dup, prod[50 + 3 * i])
+    dwp = Share.add(dwp, prod[51 + 3 * i])
+    i = i + 1
+  vio.append(duw)
+  vio.append(dup)
+  vio.append(dwp)
+  row = 0
+  while row < 4:
+    var col2 = 0
+    while col2 < 4:
+      var idx2 = row * 4 + col2
+      var sh2 = zero
+      if col2 > 0:
+        sh2 = u[idx2 - 1]
+      vio.append(Share.sub(Share.sub(w[idx2], sh2), prod[97 + idx2]))
+      col2 = col2 + 1
+    row = row + 1
+
+  var rs: list[Share] = []
+  i = 0
+  while i < 71:
+    rs.append(Share.random_field())
+    i = i + 1
+  var masked = Share.batch_mul(rs, vio)
+  var acc = masked[0]
+  i = 1
+  while i < 71:
+    acc = Share.add(acc, masked[i])
+    i = i + 1
+  var verdict = Share.open_field(acc)
+  var ok = Field.is_zero(verdict)
+  assert ok, "board rejected: placement rules violated"
+
+  var hit = Share.retag(Share.add(Share.add(u[shot], w[shot]), p[shot]), 64)
+  if Mpc.has_capability("client-output"):
+    hit.send_to_client(0)
+    hit.send_to_client(1)
+  var rv = Share.open(hit)
+  return rv

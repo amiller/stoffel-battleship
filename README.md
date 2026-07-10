@@ -8,6 +8,10 @@ Battleship on [Stoffel MPC](https://github.com/Stoffel-Labs/stoffel), built as a
 - `v1/` — full board-validity proof inside the MPC. Placement (2-cell ship + 1-cell ship) arrives as three one-hot 16-vectors plus an orientation bit (49 secret inputs). Every placement rule is a polynomial that must equal zero (bit checks, one-hot sums, pairwise-overlap dot products, contiguity/bounds via shifted vectors); all violations are folded into one accumulator with fresh joint-random field elements and a single opened field element yields the verdict (cheating board passes with probability ~1/|F|).
 - `mp-spdz/battleship.mpc` — the v1 protocol ported to MP-SPDZ for a like-for-like cost comparison.
 
+- `v1/src/main_batched.stfl` — the same validity circuit restructured into two `Share.batch_mul` calls (113 rule products, then 71 poison masks): 184 rounds / 516 ms -> 2 rounds / 7 ms online, after gabearro's threshold-ECDSA gist made the idiom point. Semantics re-verified (valid board accepted + hit; cheat rejected).
+
+See [FIELD-REPORT.md](FIELD-REPORT.md) for all measurements: triple economy, trust-model wait thresholds, the MP-SPDZ bake-off table, and the issues found along the way.
+
 ## Running
 
 Requires `stoffel` 0.1.1 built from source (needs a recent Rust nightly — `ruint@1.19` wants rustc ≥ 1.90). Default local topology: 5 parties, threshold 1 (HoneyBadger backend enforces n ≥ 4t+1).
