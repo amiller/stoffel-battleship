@@ -1,0 +1,44 @@
+# run-args: --client-input 0=0 --client-input 0=0 --client-input 0=1 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 0=1 --client-input 0=0 --client-input 0=1 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 0=0 --client-input 1=7 --expected-output-clients 2
+# Battleship v0: one MPC run resolves one shot.
+#
+# The defender (client 0) submits a 4x4 board as 16 secret cells (1 = ship).
+# The shooter (client 1) submits the shot index, which the program opens
+# immediately -- shots are public information in battleship; only the board
+# layout is secret. (Shot arrives via ClientStore because local runs cannot
+# combine --input entry args with --client-input.) The run:
+#   1. checks the board carries exactly SHIPS ship cells -- opening only the
+#      count, which is public knowledge anyway (cheat rejection),
+#   2. opens board[shot] as the hit/miss result and delivers it to both
+#      clients (defender = client 0, shooter = client 1).
+#
+# v0 caveat: the board is re-submitted every run, so nothing binds the
+# defender to yesterday's layout between shots. Cross-run board persistence
+# (or AVSS commitments at game start) is the upgrade path -- see PR #70.
+
+def main() -> int64:
+  var cells = 16
+  var ships = 3
+
+  var shot = Share.open(Share.retag(ClientStore.take_share(1, 0), 64))
+
+  var board: list[Share] = []
+  var i = 0
+  while i < cells:
+    board.append(ClientStore.take_share(0, i))
+    i = i + 1
+
+  var total = Share.retag(board[0], 64)
+  i = 1
+  while i < cells:
+    total = Share.add(total, Share.retag(board[i], 64))
+    i = i + 1
+  var count = Share.open(total)
+  assert count == ships, "board rejected: ship-cell count is wrong"
+
+  var hit = Share.retag(board[shot], 64)
+  if Mpc.has_capability("client-output"):
+    hit.send_to_client(0)
+    hit.send_to_client(1)
+
+  var rv = Share.open(hit)
+  return rv

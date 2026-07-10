@@ -1,0 +1,108 @@
+# Battleship v1 -- board validity proven inside the MPC.
+#
+# Fleet on a 4x4 board: ship A (2 cells) + ship B (1 cell).
+# The defender (client 0) submits the placement as three one-hot 16-vectors
+# (u = A start, w = A second cell, p = B) plus an orientation bit o
+# (0 = horizontal, 1 = vertical). 49 secret inputs.
+# The shooter (client 1) submits the shot index, opened immediately.
+#
+# Every placement rule is a polynomial that must equal zero:
+#   - each vector entry is a bit           x^2 - x
+#   - each vector is one-hot               sum(x) - 1
+#   - o is a bit                           o^2 - o
+#   - ships do not overlap                 u.w, u.p, w.p
+#   - A is contiguous and in bounds        w = (1-o)*shiftH(u) + o*shiftV(u)
+#     (shiftH drops row wraps, shiftV drops bottom-row starts, so bounds
+#      violations surface as a one-hot failure of the shifted vector)
+# Each violation v is folded into one accumulator as r*v with a fresh joint
+# random field element r: opening the accumulator reveals exactly one bit
+# (zero = valid) and a cheating board passes with probability ~1/|F|.
+
+def poison(acc: Share, v: Share) -> Share:
+  return Share.add(acc, Share.mul(Share.random_field(), v))
+
+def bit_check(acc: Share, x: Share) -> Share:
+  return poison(acc, Share.sub(Share.mul(x, x), x))
+
+def dot(a: list[Share], b: list[Share], n: int64) -> Share:
+  var s = Share.sub(a[0], a[0])
+  var i = 0
+  while i < n:
+    s = Share.add(s, Share.mul(a[i], b[i]))
+    i = i + 1
+  return s
+
+def one_hot_check(acc: Share, x: list[Share], n: int64) -> Share:
+  var s = Share.sub(x[0], x[0])
+  var i = 0
+  while i < n:
+    s = Share.add(s, x[i])
+    i = i + 1
+  var one = Share.from_clear_int(1, 64)
+  var acc2 = poison(acc, Share.sub(s, one))
+  i = 0
+  while i < n:
+    acc2 = bit_check(acc2, x[i])
+    i = i + 1
+  return acc2
+
+def main() -> int64:
+  var n = 16
+
+  var all_in: list[Share] = []
+  var i = 0
+  while i < 49:
+    all_in.append(ClientStore.take_share(0, i))
+    i = i + 1
+  var u: list[Share] = []
+  var w: list[Share] = []
+  var p: list[Share] = []
+  i = 0
+  while i < n:
+    u.append(all_in[i])
+    w.append(all_in[n + i])
+    p.append(all_in[2 * n + i])
+    i = i + 1
+  var o = all_in[3 * n]
+
+  var shot = Share.open(Share.retag(ClientStore.take_share(1, 0), 64))
+
+  var zero = Share.sub(o, o)
+  var acc = zero
+
+  acc = bit_check(acc, o)
+  acc = one_hot_check(acc, u, n)
+  acc = one_hot_check(acc, w, n)
+  acc = one_hot_check(acc, p, n)
+
+  acc = poison(acc, dot(u, w, n))
+  acc = poison(acc, dot(u, p, n))
+  acc = poison(acc, dot(w, p, n))
+
+  var row = 0
+  while row < 4:
+    var col = 0
+    while col < 4:
+      var idx = row * 4 + col
+      var sh = zero
+      if col > 0:
+        sh = u[idx - 1]
+      var sv = zero
+      if row > 0:
+        sv = u[idx - 4]
+      var t = Share.mul(o, Share.sub(sv, sh))
+      acc = poison(acc, Share.sub(Share.sub(w[idx], sh), t))
+      col = col + 1
+    row = row + 1
+
+  var verdict = Share.open_field(acc)
+  var ok = Field.is_zero(verdict)
+  assert ok, "board rejected: placement rules violated"
+
+  var hit = Share.retag(Share.add(Share.add(u[shot], w[shot]), p[shot]), 64)
+  if Mpc.has_capability("client-output"):
+    hit.send_to_client(0)
+    hit.send_to_client(1)
+
+  var rv = Share.open(hit)
+  return rv

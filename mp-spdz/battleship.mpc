@@ -1,0 +1,48 @@
+# Battleship board-validity proof -- MP-SPDZ port of the Stoffel v1 protocol.
+# Fleet on a 4x4 board: ship A (2 cells: one-hot u start, w second) + ship B
+# (1 cell: one-hot p), orientation bit o. Player 0 = defender (49 inputs),
+# player 1 = shooter (public shot). Rules-as-polynomials folded into one
+# accumulator with fresh random field elements; single reveal = valid bit.
+
+N = 16
+
+u = [sint.get_input_from(0) for _ in range(N)]
+w = [sint.get_input_from(0) for _ in range(N)]
+p = [sint.get_input_from(0) for _ in range(N)]
+o = sint.get_input_from(0)
+shot = sint.get_input_from(1).reveal()
+
+violations = []
+
+# bits: x^2 - x for all vector entries and o
+for x in u + w + p + [o]:
+    violations.append(x * x - x)
+
+# one-hot: sum - 1
+for vec in (u, w, p):
+    violations.append(sum(vec) - 1)
+
+# no overlap: pairwise dot products
+violations.append(sum(a * b for a, b in zip(u, w)))
+violations.append(sum(a * b for a, b in zip(u, p)))
+violations.append(sum(a * b for a, b in zip(w, p)))
+
+# contiguity + bounds: w = (1-o)*shiftH(u) + o*shiftV(u)
+for row in range(4):
+    for col in range(4):
+        idx = row * 4 + col
+        sh = u[idx - 1] if col > 0 else sint(0)
+        sv = u[idx - 4] if row > 0 else sint(0)
+        violations.append(w[idx] - sh - o * (sv - sh))
+
+# fold: acc = sum(r_i * v_i), one reveal
+acc = sum(sint.get_random() * v for v in violations)
+verdict = acc.reveal()
+runtime_error_if(verdict != 0, 'board rejected: placement rules violated')
+
+# shot resolution: public index into the derived board
+board = sint.Array(N)
+for i in range(N):
+    board[i] = u[i] + w[i] + p[i]
+hit = board[regint(shot)].reveal()
+print_ln('hit=%s', hit)
